@@ -55,7 +55,7 @@ The Linux, macOS, and Windows scripts must stay functionally aligned. Any featur
 
 ### Script configuration pattern
 
-Each script defines its tunable defaults as variables at the top of the file (`DEFAULT_ENV`, `DEFAULT_OPERATION`, `DEFAULT_PEGASUS_ENABLED`, `DEFAULT_KEVENTS_REPLICAS`, `DEFAULT_SH_MONITORING`). CI builds per-ring copies from `scripts/negative/` (dev, test, stage) or `scripts/positive/` (ea, ga) and only sets `DEFAULT_ENV` -- never hardcode ring-specific values in the source scripts. The internal options (`--pegasus-enabled`, `--kevents-replicas`, `--sh-monitoring`) and their variables, registry aliases and `helm --set` flags exist only in `scripts/negative/`; `scripts/positive/` must never contain them (the `Ring Scripts Check` workflow fails the PR if it does). A change to shared behavior goes in both folders.
+Each script defines its tunable defaults as variables at the top of the file (`DEFAULT_ENV`, `DEFAULT_OPERATION`, `DEFAULT_PEGASUS_ENABLED`, `DEFAULT_KEVENTS_REPLICAS`, `DEFAULT_SH_MONITORING`, `DEFAULT_SERVICE_TYPE`, `DEFAULT_SERVICE_SOURCE_RANGES`). CI builds per-ring copies from `scripts/negative/` (dev, test, stage) or `scripts/positive/` (ea, ga) and only sets `DEFAULT_ENV` -- never hardcode ring-specific values in the source scripts. The internal options (`--pegasus-enabled`, `--kevents-replicas`, `--sh-monitoring`, `--service-type`, `--service-source-ranges`) and their variables, registry aliases and `helm --set` flags exist only in `scripts/negative/`; `scripts/positive/` must never contain them (the `Ring Scripts Check` workflow fails the PR if it does). A change to shared behavior goes in both folders.
 
 ### Logging functions
 
