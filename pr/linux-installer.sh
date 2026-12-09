@@ -15,6 +15,8 @@ DEFAULT_OPERATION="install"
 DEFAULT_PEGASUS_ENABLED="false"  # Enable Pegasus features
 DEFAULT_KEVENTS_REPLICAS="0"  # Number of Kevents replicas (0 or 1) - Used to push Kubernetes events to Grafana
 DEFAULT_SH_MONITORING="false"  # Enable self-hosted monitoring alerts - Currently enabled only in the test cluster, where Pegasus is also enabled
+DEFAULT_SERVICE_TYPE=""  # Kubernetes Service type of the operator (ClusterIP or LoadBalancer). Empty keeps the chart default (ClusterIP)
+DEFAULT_SERVICE_SOURCE_RANGES=""  # Comma-separated CIDRs allowed to reach the operator Service. Only valid with --service-type=LoadBalancer
 
 # Environment-specific settings
 ECR_ALIAS_GA="j0s5s8b0/ga"    # GA ECR alias
@@ -36,6 +38,8 @@ OPERATION="$DEFAULT_OPERATION"
 PEGASUS_ENABLED="$DEFAULT_PEGASUS_ENABLED"
 KEVENTS_REPLICAS="$DEFAULT_KEVENTS_REPLICAS"
 SH_MONITORING="$DEFAULT_SH_MONITORING"
+SERVICE_TYPE="$DEFAULT_SERVICE_TYPE"
+SERVICE_SOURCE_RANGES="$DEFAULT_SERVICE_SOURCE_RANGES"
 
 # Derived configuration (set by setup_environment)
 ECR_ALIAS=""
@@ -84,6 +88,10 @@ OPTIONS:
     --kevents-replicas=NUMBER  Number of Kevents replicas: 0, 1 (default: 0)
     --sh-monitoring=BOOLEAN  Enable self-hosted monitoring alerts: true, false (default: false)
                               Note: Currently enabled only in the test cluster, where Pegasus is also enabled
+    --service-type=TYPE     Kubernetes Service type of the operator: ClusterIP, LoadBalancer (default: chart default, ClusterIP)
+                              Note: Kept across automatic SHO upgrades. Re-running this installer without the flag resets it to ClusterIP
+    --service-source-ranges=CIDRS  Comma-separated CIDRs allowed to reach the operator Service (default: no restriction)
+                              Note: Only valid with --service-type=LoadBalancer
     --help, -h              Show this help message
 
 OPERATIONS:
@@ -171,6 +179,34 @@ validate_arguments() {
         log_error "Invalid value for sh-monitoring: '$SH_MONITORING'. Must be true or false"
         return 1
     fi
+
+    # Validate operator Service configuration
+    if [[ -n "$SERVICE_TYPE" && "$SERVICE_TYPE" != "ClusterIP" && "$SERVICE_TYPE" != "LoadBalancer" ]]; then
+        log_error "Invalid value for service-type: '$SERVICE_TYPE'. Must be ClusterIP or LoadBalancer"
+        return 1
+    fi
+
+    if [[ -n "$SERVICE_SOURCE_RANGES" && "$SERVICE_TYPE" != "LoadBalancer" ]]; then
+        log_error "--service-source-ranges is only valid together with --service-type=LoadBalancer"
+        return 1
+    fi
+
+    if [[ -n "$SERVICE_SOURCE_RANGES" ]]; then
+        # Each element must look like a CIDR (this also keeps braces and spaces out of the helm --set value)
+        local cidr
+        local -a cidrs
+        IFS=',' read -r -a cidrs <<< "$SERVICE_SOURCE_RANGES"
+        for cidr in "${cidrs[@]}"; do
+            if [[ ! "$cidr" =~ ^[0-9a-fA-F:.]+/[0-9]{1,3}$ ]]; then
+                log_error "Invalid CIDR in --service-source-ranges: '$cidr'. Expected comma-separated CIDRs, e.g. 203.0.113.7/32,198.51.100.0/24"
+                return 1
+            fi
+        done
+    fi
+
+    if [[ "$SERVICE_TYPE" == "LoadBalancer" && -z "$SERVICE_SOURCE_RANGES" ]]; then
+        log_warning "--service-type=LoadBalancer without --service-source-ranges exposes the operator to every address. Set --service-source-ranges to restrict it"
+    fi
     
     
     return 0
@@ -229,6 +265,27 @@ parse_arguments() {
                         exit 1
                         ;;
                 esac
+                ;;
+            --service-type=*)
+                SERVICE_TYPE="${1#*=}"
+                # Accept any letter case, store the canonical Kubernetes spelling
+                case "$(echo "${SERVICE_TYPE}" | tr '[:upper:]' '[:lower:]')" in
+                    clusterip)
+                        SERVICE_TYPE="ClusterIP"
+                        ;;
+                    loadbalancer)
+                        SERVICE_TYPE="LoadBalancer"
+                        ;;
+                    *)
+                        log_error "Invalid value for --service-type: '$SERVICE_TYPE'. Must be ClusterIP or LoadBalancer"
+                        exit 1
+                        ;;
+                esac
+                log_info "Operator Service type set to: $SERVICE_TYPE"
+                ;;
+            --service-source-ranges=*)
+                SERVICE_SOURCE_RANGES="${1#*=}"
+                log_info "Operator Service source ranges set to: $SERVICE_SOURCE_RANGES"
                 ;;
             --help|-h)
                 show_usage
@@ -538,6 +595,15 @@ sho_install() {
     local timestamp
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
     
+    # Only pass the Service values when asked, so the chart default (ClusterIP) stays in effect otherwise
+    local service_args=()
+    if [[ -n "$SERVICE_TYPE" ]]; then
+        service_args+=(--set "service.type=$SERVICE_TYPE")
+    fi
+    if [[ -n "$SERVICE_SOURCE_RANGES" ]]; then
+        service_args+=(--set "service.loadBalancerSourceRanges={$SERVICE_SOURCE_RANGES}")
+    fi
+
     local install_output
     install_output=$(helm upgrade --install "${CHART_NAME}" "${chart_file}" \
         --namespace "$NAMESPACE" \
@@ -549,7 +615,8 @@ sho_install() {
         --set "ring=$ENV" \
         --set "pegasusEnabled=$PEGASUS_ENABLED" \
         --set "keventsReplicas=$KEVENTS_REPLICAS" \
-        --set "shMonitoring=$SH_MONITORING" 2>&1)
+        --set "shMonitoring=$SH_MONITORING" \
+        ${service_args[@]+"${service_args[@]}"} 2>&1)
     
     if [[ $? -eq 0 ]]; then
         log_success "OutSystems Self-Hosted Operator installed successfully!"
@@ -852,6 +919,12 @@ show_configuration() {
         echo "Version:        ${SHO_VERSION:-latest}"
         echo "Kevents Replicas: $KEVENTS_REPLICAS"
         echo "SH Monitoring:  $SH_MONITORING"
+        if [[ -n "$SERVICE_TYPE" ]]; then
+            echo "Service Type:   $SERVICE_TYPE"
+        fi
+        if [[ -n "$SERVICE_SOURCE_RANGES" ]]; then
+            echo "Source Ranges:  $SERVICE_SOURCE_RANGES"
+        fi
     fi
     echo "Namespace:      $NAMESPACE"
     echo "Chart Name:     $CHART_NAME"

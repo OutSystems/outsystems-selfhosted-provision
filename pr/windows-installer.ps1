@@ -11,6 +11,9 @@ param(
     [string]$kevents_replicas = "0",  # Number of Kevents replicas - Used to push Kubernetes events to Grafana
     [ValidateSet("true", "false")]
     [string]$sh_monitoring = "false",  # Enable self-hosted monitoring alerts - Currently enabled only in the test cluster, where Pegasus is also enabled
+    [ValidateSet("", "ClusterIP", "LoadBalancer")]
+    [string]$service_type = "",  # Kubernetes Service type of the operator. Empty keeps the chart default (ClusterIP)
+    [string]$service_source_ranges = "",  # Comma-separated CIDRs allowed to reach the operator Service. Only valid with -service_type LoadBalancer
     [Alias("h")]
     [switch]$help,
     # Without CmdletBinding, PowerShell's "simple" binding silently absorbs an unrecognized
@@ -55,6 +58,9 @@ $Script:Op = $operation
 $Script:PegasusEnabled = if ($pegasus_enabled -eq "true") { $true } else { $false }
 $Script:KeventsReplicas = [int]$kevents_replicas
 $Script:ShMonitoring = if ($sh_monitoring -eq "true") { $true } else { $false }
+# ValidateSet ignores letter case, so store the canonical Kubernetes spelling (-eq is case-insensitive)
+$Script:ServiceType = if ($service_type -eq "LoadBalancer") { "LoadBalancer" } elseif ($service_type -eq "ClusterIP") { "ClusterIP" } else { "" }
+$Script:ServiceSourceRanges = $service_source_ranges
 
 # Derived configuration
 $Script:EcrAlias = ""
@@ -114,6 +120,10 @@ OPTIONS:
     -kevents_replicas NUMBER  Number of Kevents replicas: 0, 1 (default: 0)
     -sh_monitoring BOOLEAN  Enable self-hosted monitoring alerts: true, false (default: false)
                               Note: Currently enabled only in the test cluster, where Pegasus is also enabled
+    -service_type TYPE      Kubernetes Service type of the operator: ClusterIP, LoadBalancer (default: chart default, ClusterIP)
+                              Note: Kept across automatic SHO upgrades. Re-running this installer without the parameter resets it to ClusterIP
+    -service_source_ranges CIDRS  Comma-separated CIDRs allowed to reach the operator Service (default: no restriction)
+                              Note: Only valid with -service_type LoadBalancer
     -help, -h               Show this help message
 
 OPERATIONS:
@@ -168,6 +178,24 @@ function Test-Arguments {
     if ($Script:Op -eq "uninstall") {
         Write-LogError "The uninstall operation is currently unavailable. Please contact support for assistance with uninstallation."
         return $false
+    }
+
+    # Validate operator Service configuration
+    if ($Script:ServiceSourceRanges) {
+        if ($Script:ServiceType -ne "LoadBalancer") {
+            Write-LogError "-service_source_ranges is only valid together with -service_type LoadBalancer"
+            return $false
+        }
+        # Each element must look like a CIDR (this also keeps braces and spaces out of the helm --set value)
+        foreach ($cidr in $Script:ServiceSourceRanges.Split(",")) {
+            if ($cidr -notmatch '^[0-9a-fA-F:.]+/[0-9]{1,3}$') {
+                Write-LogError "Invalid CIDR in -service_source_ranges: '$cidr'. Expected comma-separated CIDRs, e.g. 203.0.113.7/32,198.51.100.0/24"
+                return $false
+            }
+        }
+    }
+    if ($Script:ServiceType -eq "LoadBalancer" -and -not $Script:ServiceSourceRanges) {
+        Write-LogWarning "-service_type LoadBalancer without -service_source_ranges exposes the operator to every address. Set -service_source_ranges to restrict it"
     }
 
     Write-LogSuccess "Operation '$Script:Op' is valid"
@@ -606,6 +634,14 @@ function Install-Sho {
             "--set", "keventsReplicas=$Script:KeventsReplicas",
             "--set", "shMonitoring=$($Script:ShMonitoring.ToString().ToLower())"
         )
+
+        # Only pass the Service values when asked, so the chart default (ClusterIP) stays in effect otherwise
+        if ($Script:ServiceType) {
+            $helmArgs += @("--set", "service.type=$Script:ServiceType")
+        }
+        if ($Script:ServiceSourceRanges) {
+            $helmArgs += @("--set", "service.loadBalancerSourceRanges={$Script:ServiceSourceRanges}")
+        }
         
         $installOutput = & helm $helmArgs 2>&1
         
@@ -1066,7 +1102,7 @@ Chart Name:     $Script:ChartName
 Repository:     $Script:PubRegistry/$Script:ChartRepository
 Image Registry: $Script:PubRegistry/$Script:ImageRegistry
 $(if ($Script:Op -eq 'install') {
-"Version:        $Script:ShoVersion`nKevents Replicas: $Script:KeventsReplicas`nSH Monitoring:  $($Script:ShMonitoring.ToString().ToLower())"
+"Version:        $Script:ShoVersion`nKevents Replicas: $Script:KeventsReplicas`nSH Monitoring:  $($Script:ShMonitoring.ToString().ToLower())$(if ($Script:ServiceType) { "`nService Type:   $Script:ServiceType" })$(if ($Script:ServiceSourceRanges) { "`nSource Ranges:  $Script:ServiceSourceRanges" })"
 })
 
 "@
