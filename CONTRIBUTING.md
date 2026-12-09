@@ -82,7 +82,7 @@ The installers live in two folders, because customers (and tools they use) read 
 
 | Folder | Rings | Contents |
 |--------|-------|----------|
-| `scripts/negative/` | `dev`, `test`, `stage` | The full scripts, including the internal options `--pegasus-enabled`, `--kevents-replicas`, `--sh-monitoring`, their variables, validation, the dev/test/stage registry aliases and the matching `helm --set` flags |
+| `scripts/negative/` | `dev`, `test`, `stage` | The full scripts, including the internal options `--pegasus-enabled`, `--kevents-replicas`, `--sh-monitoring`, `--service-type`, `--service-source-ranges`, their variables, validation, the dev/test/stage registry aliases and the matching `helm --set` flags |
 | `scripts/positive/` | `ea`, `ga` | The same scripts without any of the internal options, variables or aliases. The ring only picks the ECR alias of `ea` or `ga` |
 
 - A new internal option goes in `scripts/negative/` only. Never add it to `scripts/positive/`.
