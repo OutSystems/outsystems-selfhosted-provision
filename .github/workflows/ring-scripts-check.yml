@@ -21,7 +21,7 @@ jobs:
 
       - name: scripts/positive must not contain any internal option, variable or alias
         run: |
-          PATTERN='pegasus|kevents|sh[-_]monitoring|shmonitoring|use[-_]acr|useacr|\bACR\b|SP_ID|SP_SECRET|SH_REGISTRY|u4p0z5h7|u5a4o8b8|w0o4m8y0|ECR_ALIAS_(TEST|STAGE|DEV)|EcrAlias(Test|Stage|Dev)'
+          PATTERN='pegasus|kevents|sh[-_]monitoring|shmonitoring|use[-_]acr|useacr|\bACR\b|SP_ID|SP_SECRET|SH_REGISTRY|u4p0z5h7|u5a4o8b8|w0o4m8y0|ECR_ALIAS_(TEST|STAGE|DEV)|EcrAlias(Test|Stage|Dev)|service[-_]type|service[-_]source[-_]ranges|servicetype|servicesourceranges|loadBalancerSourceRanges'
           if grep -rniE "$PATTERN" scripts/positive; then
             echo "::error::scripts/positive contains an internal option, variable or alias (see the lines above). Internal options belong in scripts/negative only."
             exit 1
